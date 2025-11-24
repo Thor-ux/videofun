@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>🎥 Register - Video Platform</title>
+  <link rel="stylesheet" href="css/login.css">
+</head>
+<body>
+  <header>
+    <h1 onclick="window.location='index.html'">🎥 Video Platform</h1>
+  </header>
+
+  <main>
+    <form id="registerForm">
+      <div class="form-item">
+        <label for="name">Full Name</label>
+        <input type="text" id="name" placeholder="Enter your name">
+      </div>
+
+      <div class="form-item">
+        <label for="email">Email</label>
+        <input type="email" id="email" placeholder="Enter your email">
+      </div>
+
+      <div class="form-item">
+        <label for="password">Password</label>
+        <div class="input-wrapper">
+          <input type="password" id="password" placeholder="Create password">
+          <button type="button" id="eyeball"><div class="eye"></div></button>
+          <div id="beam"></div>
+        </div>
+      </div>
+
+      <div class="form-item">
+        <label for="confirm">Confirm Password</label>
+        <input type="password" id="confirm" placeholder="Confirm password">
+      </div>
+
+      <button type="submit">Register</button>
+      <p style="text-align:center;">Already have an account? <a href="login.html">Login</a></p>
+    </form>
+  </main>
+
+  <script>
+    const API_BASE = "/api";
+    const form = document.getElementById("registerForm");
+    const root = document.documentElement;
+    const eye = document.getElementById('eyeball');
+    const beam = document.getElementById('beam');
+    const passwordInput = document.getElementById('password');
+
+    // Show/hide password
+    eye.addEventListener('click', e => {
+      e.preventDefault();
+      document.body.classList.toggle('show-password');
+      passwordInput.type = passwordInput.type === 'password' ? 'text' : 'password';
+      passwordInput.focus();
+    });
+
+    // Beam follows mouse
+    root.addEventListener('mousemove', (e) => {
+      if (!document.body.classList.contains('show-password')) return;
+
+      const rect = passwordInput.getBoundingClientRect();
+      const mouseX = e.clientX - rect.left;
+      const mouseY = e.clientY - rect.top;
+      const centerX = rect.width / 2;
+      const centerY = rect.height / 2;
+      const angle = Math.atan2(mouseY - centerY, mouseX - centerX);
+      const degrees = angle * (180 / Math.PI);
+      beam.style.transform = `rotate(${degrees}deg)`;
+    });
+
+    // Register form submit
+    form.addEventListener("submit", async (e) => {
+      e.preventDefault();
+
+      const username = document.getElementById("name").value.trim(); // use "name" from HTML
+      const email = document.getElementById("email").value.trim();
+      const password = passwordInput.value;
+      const confirm = document.getElementById("confirm").value;
+
+      if (!username || !email || !password || !confirm) {
+        return alert("Please fill in all fields");
+      }
+
+      if (password !== confirm) {
+        return alert("Passwords do not match");
+      }
+
+      try {
+        const res = await fetch(`${API_BASE}/auth/register`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username, email, password })
+        });
+
+        const data = await res.json();
+        if (!res.ok) return alert(data.message || "Registration failed");
+
+        alert("Registration successful! Please log in.");
+        window.location.href = "login.html";
+      } catch (err) {
+        console.error(err);
+        alert("Error connecting to server.");
+      }
+    });
+  </script>
+</body>
+</html>

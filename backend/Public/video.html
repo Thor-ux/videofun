@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <title>Video Page</title>
+  <link rel="icon"
+    href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎥</text></svg>">
+  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+
+<body>
+  <header>
+    <h1 onclick="window.location='index.html'">🎥 Video Platform</h1>
+    <div class="filters">
+      <input type="text" id="searchBox" placeholder="🔎 Search videos...">
+      <div id="suggestions"></div>
+    </div>
+    <div id="authArea"></div>
+  </header>
+
+  <div class="container">
+    <div id="video-container"></div>
+    <div id="related"></div>
+    <div id="comments"></div>
+  </div>
+
+  <script>
+    const API_BASE = "/api";
+    const urlParams = new URLSearchParams(window.location.search);
+    const videoId = urlParams.get("id");
+    let relatedVideos = [];
+
+    // 🔑 Get current user
+    async function getUser() {
+      const token = localStorage.getItem("token");
+      if (!token) return null;
+      const res = await fetch(`${API_BASE}/auth/me`, {
+        headers: { Authorization: "Bearer " + token }
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    }
+
+    // 🔑 Update auth area
+    async function updateAuthArea() {
+      const user = await getUser();
+      const authArea = document.getElementById("authArea");
+
+      if (user) {
+        authArea.innerHTML = `
+          👤 <a href="profile.html?user=${encodeURIComponent(user.username)}">${user.username}</a>
+          <button onclick="logout()">Logout</button>
+        `;
+      } else {
+        authArea.innerHTML = `
+          <a href="login.html">Login</a> | <a href="register.html">Register</a>
+        `;
+      }
+    }
+
+    function logout() {
+      localStorage.removeItem("token");
+      updateAuthArea();
+      loadComments(videoId);
+    }
+
+    // 🎥 Load main video
+    async function loadVideo() {
+      const res = await fetch(`${API_BASE}/videos/${videoId}`);
+      const video = await res.json();
+
+      document.getElementById("video-container").innerHTML = `
+        <h2>${video.title}</h2>
+        <p>👤 Uploaded by: 
+          <a href="profile.html?user=${encodeURIComponent(video.uploadedBy?.username || "Anonymous")}">
+            <b>${video.uploadedBy?.username || "Anonymous"}</b>
+          </a>
+        </p>
+        <video id="mainPlayer" src="${video.url}" controls autoplay></video>
+        <div class="meta">
+          <span>👀 ${video.views || 0} views</span>
+          <span>👍 <span id="likes">${video.likes}</span> likes</span>
+          <button onclick="likeVideo('${video._id}')">Like</button>
+          <button onclick="shareVideo('${video._id}')">Share</button>
+        </div>
+        <p>${video.description || ""}</p>
+      `;
+
+      loadComments(video._id);
+      loadRelated(video);
+      incrementView(video._id);
+
+      const player = document.getElementById("mainPlayer");
+      player.addEventListener("ended", () => autoplayNext(video._id));
+    }
+
+    async function likeVideo(id) {
+      const res = await fetch(`${API_BASE}/videos/${id}/like`, { method: "POST" });
+      const data = await res.json();
+      document.getElementById("likes").textContent = data.likes;
+    }
+
+    function shareVideo(id) {
+      const link = `${window.location.origin}/video.html?id=${id}`;
+      navigator.clipboard.writeText(link);
+      alert("📋 Link copied: " + link);
+    }
+
+    async function incrementView(id) {
+      await fetch(`${API_BASE}/videos/${id}/view`, { method: "POST" });
+    }
+
+    // ⏳ Format "time ago"
+    function timeAgo(dateString) {
+      const now = new Date();
+      const date = new Date(dateString);
+      const seconds = Math.floor((now - date) / 1000);
+      const intervals = { year: 31536000, month: 2592000, week: 604800, day: 86400, hour: 3600, minute: 60 };
+
+      for (const [unit, value] of Object.entries(intervals)) {
+        const count = Math.floor(seconds / value);
+        if (count > 1) return `${count} ${unit}s ago`;
+        if (count === 1) return `1 ${unit} ago`;
+      }
+      return "just now";
+    }
+
+    // 💬 Comments
+    async function loadComments(id) {
+      const res = await fetch(`${API_BASE}/comments/${id}`);
+      const comments = await res.json();
+      const container = document.getElementById("comments");
+      const user = await getUser();
+
+      container.innerHTML = `
+        <h3>Comments (${comments.length})</h3>
+        <div id="comment-list">
+          ${comments.map(c => `
+            <div style="margin-bottom:8px;padding:6px;border-bottom:1px solid #eee;">
+              <b>${c.user}</b> <small>• ${timeAgo(c.createdAt)}</small>
+              <p id="comment-text-${c._id}" style="margin:4px 0;">${c.text}</p>
+              ${user && c.userId === user.id ? `
+                <button onclick="editComment('${c._id}', '${c.text}')">✏️ Edit</button>
+                <button onclick="deleteComment('${c._id}')">🗑 Delete</button>
+              ` : ""}
+            </div>
+          `).join("")}
+        </div>
+        ${user ? `
+          <textarea id="text" placeholder="Write a comment..."></textarea><br>
+          <button onclick="postComment('${id}')">Post Comment</button>
+        ` : `
+          <p><a href="login.html">Sign in</a> or <a href="register.html">Register</a> to comment</p>
+        `}
+      `;
+    }
+
+    async function postComment(id) {
+      const token = localStorage.getItem("token");
+      if (!token) return alert("⚠️ You must log in to comment");
+
+      const text = document.getElementById("text").value;
+      if (!text) return alert("Write something!");
+
+      await fetch(`${API_BASE}/comments`, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer " + token
+        },
+        body: JSON.stringify({ videoId: id, text })
+      });
+
+      loadComments(id);
+    }
+
+    async function editComment(id, oldText) {
+      const newText = prompt("Edit your comment:", oldText);
+      if (!newText) return;
+      const token = localStorage.getItem("token");
+      await fetch(`${API_BASE}/comments/${id}`, {
+        method: "PUT",
+        headers: {
+          "Content-Type": "application/json",
+          "Authorization": "Bearer " + token
+        },
+        body: JSON.stringify({ text: newText })
+      });
+      loadComments(videoId);
+    }
+
+    async function deleteComment(id) {
+      if (!confirm("Delete this comment?")) return;
+      const token = localStorage.getItem("token");
+      await fetch(`${API_BASE}/comments/${id}`, {
+        method: "DELETE",
+        headers: { "Authorization": "Bearer " + token }
+      });
+      loadComments(videoId);
+    }
+
+    // 🎬 Related videos
+    async function loadRelated(currentVideo) {
+      const res = await fetch(`${API_BASE}/videos`);
+      const all = await res.json();
+      let related = all.filter(v => v._id !== currentVideo._id);
+      if (currentVideo.category) related = related.filter(v => v.category === currentVideo.category);
+      related = related.sort(() => Math.random() - 0.5).slice(0, 6);
+      relatedVideos = related;
+
+      document.getElementById("related").innerHTML = `
+  <h3>Related Videos</h3>
+  <div class="video-row">
+    ${related.map(r => `
+      <div class="video-card" onclick="window.location='video.html?id=${r._id}'">
+        <video src="${r.url}" muted></video>
+        <div class="info">
+          <h4>${r.title}</h4>
+        </div>
+      </div>
+    `).join("")}
+  </div>
+`;
+    }
+
+    function autoplayNext() {
+      if (relatedVideos.length > 0) {
+        const next = relatedVideos[0];
+        window.location = `video.html?id=${next._id}`;
+      }
+    }
+
+    // 🔎 Search with thumbnails
+    async function searchVideos(query) {
+      const res = await fetch(`${API_BASE}/videos`);
+      const videos = await res.json();
+      return videos.filter(v => v.title.toLowerCase().includes(query.toLowerCase()));
+    }
+
+    document.getElementById("searchBox").addEventListener("input", async (e) => {
+      const q = e.target.value.trim();
+      const box = document.getElementById("suggestions");
+
+      if (!q) {
+        box.style.display = "none";
+        return;
+      }
+
+      const matches = await searchVideos(q);
+      if (matches.length === 0) {
+        box.innerHTML = `<div style="padding:6px;color:#666;">No results</div>`;
+      } else {
+        box.innerHTML = matches.map(v => `
+          <div onclick="window.location='video.html?id=${v._id}'">
+            <video src="${v.url}" muted></video>
+            <span>${v.title}</span>
+          </div>
+        `).join("");
+      }
+      box.style.display = "block";
+    });
+
+    document.addEventListener("click", (e) => {
+      if (!document.getElementById("searchBox").contains(e.target)) {
+        document.getElementById("suggestions").style.display = "none";
+      }
+    });
+
+    // 🚀 Init
+    updateAuthArea();
+    loadVideo();
+  </script>
+  <script src="js/style.js"></script>
+
+</body>
+
+</html>

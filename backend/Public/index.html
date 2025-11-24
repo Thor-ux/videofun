@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <title>🎥 Video Platform</title>
+  <link rel="icon"
+    href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎥</text></svg>">
+  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+
+<body>
+  <header>
+    <h1 onclick="window.location='index.html'">🎥 Video Platform</h1>
+    <div class="filters">
+      <input type="text" id="searchBox" placeholder="🔎 Search videos...">
+      <div id="suggestions"></div>
+    </div>
+    <div id="authArea"></div>
+  </header>
+
+  <main class="container">
+    <h2>🔥 Trending Videos</h2>
+    <div id="videoRow" class="video-row"></div>
+  </main>
+
+  <script>
+    const API_BASE = "/api";
+
+    // 🔑 Get current user
+    async function getUser() {
+      const token = localStorage.getItem("token");
+      if (!token) return null;
+      const res = await fetch(`${API_BASE}/auth/me`, {
+        headers: { Authorization: "Bearer " + token }
+      });
+      if (!res.ok) return null;
+      return await res.json();
+    }
+
+    // 🔑 Update auth area
+    async function updateAuthArea() {
+      const user = await getUser();
+      const authArea = document.getElementById("authArea");
+
+      if (user) {
+        authArea.innerHTML = `
+          👤 <a href="profile.html?user=${encodeURIComponent(user.username)}">${user.username}</a>
+          <button onclick="logout()">Logout</button>
+        `;
+      } else {
+        authArea.innerHTML = `
+          <a href="login.html">Login</a> | <a href="register.html">Register</a>
+        `;
+      }
+    }
+
+    function logout() {
+      localStorage.removeItem("token");
+      updateAuthArea();
+    }
+
+    // 🎬 Generate thumbnail directly from video file (correctly waiting for frame)
+    async function generateThumbnail(videoUrl) {
+      return new Promise((resolve, reject) => {
+        const video = document.createElement("video");
+        video.src = videoUrl;
+        video.crossOrigin = "anonymous";
+        video.muted = true;
+        video.preload = "auto";
+
+        // Load metadata first
+        video.addEventListener("loadedmetadata", () => {
+          // Seek to 1 second (or middle if shorter)
+          const captureTime = Math.min(1, video.duration / 2);
+          video.currentTime = captureTime;
+        });
+
+        // When frame is ready, draw to canvas
+        video.addEventListener("seeked", () => {
+          const canvas = document.createElement("canvas");
+          canvas.width = 320;
+          canvas.height = 180;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+          const thumbnail = canvas.toDataURL("image/jpeg");
+          resolve(thumbnail);
+        });
+
+        video.addEventListener("error", () => resolve("")); // fallback
+      });
+    }
+
+    // 🧠 Load trending videos
+    async function loadVideos() {
+      const res = await fetch(`${API_BASE}/videos`);
+      const videos = await res.json();
+      const row = document.getElementById("videoRow");
+
+      if (!videos.length) {
+        row.innerHTML = "<p>No videos available yet.</p>";
+        return;
+      }
+
+      for (const v of videos) {
+        if (!v.thumbnail && v.url) {
+          v.thumbnail = await generateThumbnail(v.url);
+        }
+      }
+
+      row.innerHTML = videos.map(v => `
+  <div class="video-card" onclick="window.location='video.html?id=${v._id}'">
+    <img src="${v.thumbnail || 'https://via.placeholder.com/320x180?text=No+Preview'}"
+         alt="Thumbnail" class="thumb">
+    <video src="${v.url}" muted preload="metadata" loop></video>
+    <div class="info">
+      <h3>${v.title}</h3>
+      <p>${v.views || 0} views</p>
+    </div>
+  </div>
+`).join("");
+
+    }
+
+
+    // 🔍 Live search
+    async function searchVideos(query) {
+      const res = await fetch(`${API_BASE}/videos`);
+      const videos = await res.json();
+      return videos.filter(v => v.title.toLowerCase().includes(query.toLowerCase()));
+    }
+
+    document.getElementById("searchBox").addEventListener("input", async (e) => {
+      const q = e.target.value.trim();
+      const box = document.getElementById("suggestions");
+
+      if (!q) {
+        box.style.display = "none";
+        return;
+      }
+
+      const matches = await searchVideos(q);
+      if (matches.length === 0) {
+        box.innerHTML = `<div style="padding:6px;color:#666;">No results</div>`;
+      } else {
+        box.innerHTML = matches.map(v => `
+          <div onclick="window.location='video.html?id=${v._id}'">
+            <video src="${v.url}" muted></video>
+            <span>${v.title}</span>
+          </div>
+        `).join("");
+      }
+      box.style.display = "block";
+    });
+
+    document.addEventListener("click", (e) => {
+      if (!document.getElementById("searchBox").contains(e.target)) {
+        document.getElementById("suggestions").style.display = "none";
+      }
+    });
+
+    // 🚀 Init
+    updateAuthArea();
+    loadVideos();
+
+    // 🎥 Auto-play preview on hover
+document.addEventListener("mouseover", (e) => {
+  const card = e.target.closest(".video-card");
+  if (card) {
+    const video = card.querySelector("video");
+    if (video) {
+      video.currentTime = 0;
+      video.play().catch(() => {});
+    }
+  }
+});
+
+document.addEventListener("mouseout", (e) => {
+  const card = e.target.closest(".video-card");
+  if (card) {
+    const video = card.querySelector("video");
+    if (video) video.pause();
+  }
+});
+
+  </script>
+
+  <script src="js/style.js"></script>
+</body>
+
+</html>

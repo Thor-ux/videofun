@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>🎥 Login - Video Platform</title>
+  <link rel="stylesheet" href="css/login.css">
+</head>
+<body>
+  <header>
+    <h1 onclick="window.location='index.html'">🎥 Video Platform</h1>
+  </header>
+
+  <main>
+    <form onsubmit="return false">
+      <div class="form-item">
+        <label for="username">Email</label>
+        <div class="input-wrapper">
+          <input type="email" id="username" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" placeholder="Enter your email">
+        </div>
+      </div>
+
+      <div class="form-item">
+        <label for="password">Password</label>
+        <div class="input-wrapper">
+          <input type="password" id="password" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" data-lpignore="true" placeholder="Enter your password">
+          <button type="button" id="eyeball">
+            <div class="eye"></div>
+          </button>
+          <div id="beam"></div>
+        </div>
+      </div>
+
+      <button id="submit" onclick="login()">Sign in</button>
+      <p style="text-align:center;">Don’t have an account? <a href="register.html">Register</a></p>
+    </form>
+  </main>
+
+  <script>
+    const API_BASE = "/api";
+    async function login() {
+      const email = document.getElementById("username").value;
+      const password = document.getElementById("password").value;
+      if (!email || !password) return alert("Please fill in all fields");
+
+      const res = await fetch(`${API_BASE}/auth/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email, password })
+      });
+
+      const data = await res.json();
+      if (!res.ok) return alert(data.message || "Login failed");
+
+      localStorage.setItem("token", data.token);
+      window.location = "index.html";
+    }
+
+    const root = document.documentElement;
+    const eye = document.getElementById('eyeball');
+    const beam = document.getElementById('beam');
+    const passwordInput = document.getElementById('password');
+
+    root.addEventListener('mousemove', (e) => {
+      let rect = beam.getBoundingClientRect();
+      let mouseX = rect.right + (rect.width / 2);
+      let mouseY = rect.top + (rect.height / 2);
+      let rad = Math.atan2(mouseX - e.pageX, mouseY - e.pageY);
+      let degrees = (rad * (20 / Math.PI) * -1) - 350;
+      root.style.setProperty('--beamDegrees', `${degrees}deg`);
+    });
+
+    eye.addEventListener('click', e => {
+      e.preventDefault();
+      document.body.classList.toggle('show-password');
+      passwordInput.type = passwordInput.type === 'password' ? 'text' : 'password';
+      passwordInput.focus();
+    });
+  </script>
+</body>
+</html>

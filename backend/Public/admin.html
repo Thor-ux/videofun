@@ -1,0 +1,366 @@
+<!-- public/admin.html -->
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Admin Dashboard</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 20px; background: #fff; color: #111; }
+    h1, h2 { margin-top: 20px; }
+    .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+    .controls { margin: 12px 0; }
+    table { border-collapse: collapse; width: 100%; margin-top: 10px; }
+    th, td { border: 1px solid #ddd; padding: 8px; text-align: left; font-size: 14px; }
+    th { background: #f4f4f4; }
+    .video-card { border: 1px solid #eee; padding: 8px; margin-bottom: 8px; border-radius: 6px; }
+    video { max-width: 260px; display: block; margin-top: 6px; }
+    input[type="text"], input[type="date"], select { padding: 6px; border: 1px solid #ccc; border-radius: 4px; }
+    button { padding: 7px 10px; border-radius: 5px; cursor: pointer; border: 1px solid #bbb; background: #f7f7f7; }
+    button.primary { background: #0073e6; color: white; border-color: #0060c9; }
+    .small { padding: 4px 8px; font-size: 13px; }
+    .muted { color: #666; }
+    .flex-between { display:flex; justify-content:space-between; align-items:center; gap:12px; }
+    .floating { position: sticky; top: 8px; background: #fff; padding: 8px; border-radius: 6px; }
+  </style>
+</head>
+<body>
+  <div class="flex-between">
+    <h1>📤 Admin Dashboard</h1>
+    <div id="authArea" class="muted"></div>
+  </div>
+
+  <!-- Upload (admin must be logged in) -->
+  <section>
+    <h2>Upload Video</h2>
+    <form id="uploadForm">
+      <div class="row">
+        <input id="videoTitle" type="text" placeholder="Title" required />
+        <input id="videoFile" type="file" accept="video/*" required />
+        <button id="uploadBtn" class="primary" type="submit">Upload</button>
+      </div>
+    </form>
+  </section>
+
+  <hr>
+
+  <!-- Videos -->
+  <section>
+    <h2>Uploaded Videos</h2>
+    <div id="videoList"></div>
+  </section>
+
+  <hr>
+
+  <!-- Analytics -->
+  <section>
+    <h2>📊 Visits Analytics</h2>
+
+    <div class="controls">
+      <input id="fromDate" type="date" /> <input id="toDate" type="date" />
+      <input id="ipFilter" type="text" placeholder="Filter by IP (optional)" />
+      <button onclick="loadAnalytics(1)">Filter</button>
+      <button onclick="downloadAnalyticsCSV()">⬇️ Download Visits CSV</button>
+    </div>
+
+    <div class="controls floating">
+      <button class="small" onclick="analyticsPrev()">⬅ Prev</button>
+      <span id="analyticsPageInfo">Page 1 of 1</span>
+      <button class="small" onclick="analyticsNext()">Next ➡</button>
+    </div>
+
+    <table id="analyticsTable">
+      <thead>
+        <tr><th>IP</th><th>Path</th><th>Start Time</th><th>Duration (s)</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+
+    <p>Summary: Total Visits: <span id="totalVisits">0</span> · Unique Visitors: <span id="uniqueVisitors">0</span></p>
+  </section>
+
+  <hr>
+
+  <!-- Users (with search & pagination) -->
+  <section>
+    <h2>👥 Registered Users</h2>
+
+    <div class="controls">
+      <input id="userSearch" type="text" placeholder="Search users by email" />
+      <button onclick="loadUsers(1)">Search</button>
+      <button onclick="downloadUsersCSV()">⬇️ Download Users CSV</button>
+    </div>
+
+    <div class="controls floating">
+      <button class="small" onclick="usersPrev()">⬅ Prev</button>
+      <span id="usersPageInfo">Page 1 of 1</span>
+      <button class="small" onclick="usersNext()">Next ➡</button>
+    </div>
+
+    <table id="usersTable">
+      <thead>
+        <tr><th>Email</th><th>Signup IP</th><th>Signup Date</th><th>Total Time (s)</th></tr>
+      </thead>
+      <tbody></tbody>
+    </table>
+  </section>
+
+  <hr>
+
+  <!-- Top active users -->
+  <section>
+    <h2>🏆 Top Active Users</h2>
+    <table id="topUsersTable">
+      <thead><tr><th>Email</th><th>Signup Date</th><th>Signup IP</th><th>Total Time (s)</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </section>
+
+<script>
+  const ADMIN_API = "/api/admin";
+  const API_BASE = "/api";
+  // pagination state
+  let analyticsPage = 1, analyticsPages = 1;
+  let usersPage = 1, usersPages = 1;
+
+  // show current auth user (if token exists)
+  async function updateAuthArea() {
+    const token = localStorage.getItem("token");
+    const authArea = document.getElementById("authArea");
+    if (!token) {
+      authArea.innerHTML = `<a href="/login.html">Login</a>`;
+      return;
+    }
+    try {
+      const res = await fetch(`${API_BASE}/auth/me`, { headers: { Authorization: "Bearer " + token }});
+      if (!res.ok) throw new Error("Not logged in");
+      const user = await res.json();
+      authArea.innerHTML = `Logged in as <b>${user.email}</b> · <button onclick="logout()">Logout</button>`;
+    } catch (err) {
+      authArea.innerHTML = `<a href="/login.html">Login</a>`;
+    }
+  }
+  function logout() { localStorage.removeItem("token"); updateAuthArea(); }
+
+  // -------------------------
+  // Upload video (needs token)
+  // -------------------------
+  document.getElementById("uploadForm").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const token = localStorage.getItem("token");
+    if (!token) return alert("You must be logged in to upload.");
+
+    const title = document.getElementById("videoTitle").value;
+    const file = document.getElementById("videoFile").files[0];
+    if (!title || !file) return alert("Please add title and choose a file.");
+
+    const fd = new FormData();
+    fd.append("title", title);
+    fd.append("video", file);
+
+    try {
+      const res = await fetch(`${API_BASE}/videos/upload`, {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token },
+        body: fd
+      });
+      if (!res.ok) {
+        const j = await res.json().catch(()=>({error:"Upload failed"}));
+        throw new Error(j.error || j.message || "Upload failed");
+      }
+      alert("Upload successful");
+      document.getElementById("videoTitle").value = "";
+      document.getElementById("videoFile").value = "";
+      loadVideos();
+    } catch (err) {
+      alert("Upload error: " + err.message);
+      console.error(err);
+    }
+  });
+
+  // -------------------------
+  // Load videos (admin view)
+  // -------------------------
+  async function loadVideos() {
+    try {
+      const res = await fetch(`${ADMIN_API}/videos`);
+      const videos = await res.json();
+      const container = document.getElementById("videoList");
+      container.innerHTML = "";
+      videos.forEach(v => {
+        const div = document.createElement("div");
+        div.className = "video-card";
+        div.innerHTML = `
+          <strong>${escapeHtml(v.title)}</strong>
+          <div class="muted">By: ${v.uploadedBy?.email || "Unknown"}</div>
+          <video src="${v.url}" controls></video>
+          <div class="muted">👍 ${v.likes || 0} · 👀 ${v.views || 0}</div>
+          <div style="margin-top:8px;">
+            <button onclick="adminDeleteVideo('${v._id}')">Delete</button>
+          </div>
+        `;
+        container.appendChild(div);
+      });
+    } catch (err) {
+      console.error("loadVideos error", err);
+    }
+  }
+
+  async function adminDeleteVideo(id) {
+    if (!confirm("Delete this video?")) return;
+    const token = localStorage.getItem("token");
+    if (!token) return alert("Must be logged in to delete.");
+
+    const res = await fetch(`${ADMIN_API}/videos/${id}`, {
+      method: "DELETE",
+      headers: { Authorization: "Bearer " + token }
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(()=>({message:"Delete failed"}));
+      return alert("Delete failed: " + (err.message || err.error));
+    }
+    alert("Video deleted");
+    loadVideos();
+  }
+
+  // -------------------------
+  // Analytics: load with pagination & filters
+  // -------------------------
+  async function loadAnalytics(page = 1) {
+    analyticsPage = page;
+    const from = document.getElementById("fromDate").value;
+    const to = document.getElementById("toDate").value;
+    const ip = document.getElementById("ipFilter").value.trim();
+    const limit = 10;
+    let url = `${ADMIN_API}/analytics?page=${page}&limit=${limit}`;
+    if (from) url += `&from=${from}`;
+    if (to) url += `&to=${to}`;
+    if (ip) url += `&ip=${encodeURIComponent(ip)}`;
+
+    const res = await fetch(url);
+    if (!res.ok) return console.error("Failed to load analytics");
+    const data = await res.json();
+    const rows = data.visits || [];
+
+    const tbody = document.querySelector("#analyticsTable tbody");
+    tbody.innerHTML = "";
+    rows.forEach(v => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td>${v.ip}</td>
+        <td>${escapeHtml(v.path || "")}</td>
+        <td>${v.startTime ? new Date(v.startTime).toLocaleString() : "-"}</td>
+        <td>${v.duration ? v.duration.toFixed(1) : "-"}</td>
+      `;
+      tbody.appendChild(tr);
+    });
+
+    analyticsPages = data.pages || 1;
+    document.getElementById("analyticsPageInfo").textContent = `Page ${data.page} of ${analyticsPages}`;
+
+    // summary
+    const sumRes = await fetch(`${ADMIN_API}/analytics/summary`);
+    if (sumRes.ok) {
+      const s = await sumRes.json();
+      document.getElementById("totalVisits").textContent = s.totalVisits || 0;
+      document.getElementById("uniqueVisitors").textContent = s.uniqueVisitors || 0;
+    }
+  }
+  function analyticsPrev(){ if(analyticsPage>1) loadAnalytics(analyticsPage-1); }
+  function analyticsNext(){ if(analyticsPage<analyticsPages) loadAnalytics(analyticsPage+1); }
+  async function downloadAnalyticsCSV(){
+    const from = document.getElementById("fromDate").value;
+    const to = document.getElementById("toDate").value;
+    const ip = document.getElementById("ipFilter").value.trim();
+    let url = `${ADMIN_API}/analytics/csv`;
+    const params = [];
+    if(from) params.push(`from=${from}`);
+    if(to) params.push(`to=${to}`);
+    if(ip) params.push(`ip=${encodeURIComponent(ip)}`);
+    if(params.length) url += `?${params.join("&")}`;
+    const res = await fetch(url);
+    const blob = await res.blob();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "analytics.csv";
+    a.click();
+  }
+
+  // -------------------------
+  // Users: load with pagination & search
+  // -------------------------
+  async function loadUsers(page = 1) {
+    usersPage = page;
+    const search = document.getElementById("userSearch").value.trim();
+    const limit = 10;
+    let url = `${ADMIN_API}/users?page=${page}&limit=${limit}`;
+    if (search) url += `&search=${encodeURIComponent(search)}`;
+
+    const res = await fetch(url);
+    if (!res.ok) return console.error("Failed to load users");
+    const data = await res.json();
+    const rows = data.users || [];
+
+    const tbody = document.querySelector("#usersTable tbody");
+    tbody.innerHTML = "";
+    rows.forEach(u => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td>${u.email}</td>
+        <td>${u.signupIp || "-"}</td>
+        <td>${u.signupDate ? new Date(u.signupDate).toLocaleString() : "-"}</td>
+        <td>${(u.totalDuration || 0).toFixed ? (u.totalDuration || 0).toFixed(1) : (u.totalDuration || 0)}</td>
+      `;
+      tbody.appendChild(tr);
+    });
+
+    usersPages = data.pages || 1;
+    document.getElementById("usersPageInfo").textContent = `Page ${data.page} of ${usersPages}`;
+  }
+  function usersPrev(){ if(usersPage>1) loadUsers(usersPage-1); }
+  function usersNext(){ if(usersPage<usersPages) loadUsers(usersPage+1); }
+
+  async function downloadUsersCSV() {
+    const res = await fetch(`${ADMIN_API}/users/csv`);
+    const blob = await res.blob();
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "users.csv";
+    a.click();
+  }
+
+  // -------------------------
+  // Top users
+  // -------------------------
+  async function loadTopUsers() {
+    const res = await fetch(`${ADMIN_API}/users/top`);
+    const arr = await res.json();
+    const tbody = document.querySelector("#topUsersTable tbody");
+    tbody.innerHTML = "";
+    arr.forEach(u => {
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td>${u.email}</td>
+        <td>${u.signupDate ? new Date(u.signupDate).toLocaleDateString() : "-"}</td>
+        <td>${u.signupIp || "-"}</td>
+        <td>${(u.totalDuration || 0).toFixed ? (u.totalDuration || 0).toFixed(1) : (u.totalDuration || 0)}</td>
+      `;
+      tbody.appendChild(tr);
+    });
+  }
+
+  // -------------------------
+  // Utilities & init
+  // -------------------------
+  function escapeHtml(s){ if(!s) return ""; return String(s).replace(/[&<>"]/g, c=> ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+
+  // init
+  (function init(){
+    updateAuthArea();
+    loadVideos();
+    loadAnalytics(1);
+    loadUsers(1);
+    loadTopUsers();
+  })();
+</script>
+</body>
+</html>
